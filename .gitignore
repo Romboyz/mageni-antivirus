@@ -1,0 +1,34 @@
+# Environnement virtuel
+venv/
+env/
+ENV/
+
+# Cache Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Base de données
+*.db
+*.sqlite
+
+# Fichiers de quarantaine
+data/quarantine/*
+!data/quarantine/.gitkeep
+
+# Logs
+*.log
+data/logs/*
+!data/logs/.gitkeep
+
+# Configuration sensible
+config_local.py
+*.env
+
+# IDE
+.vscode/
+.idea/
+
+# Système d'exploitation
+.DS_Store
+Thumbs.db

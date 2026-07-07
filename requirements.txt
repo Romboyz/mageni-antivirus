@@ -1,0 +1,6 @@
+# Dépendances autorisées pour Mageni V1
+#hashlib==1.0.0        # Note: hashlib est inclus dans Python, pas besoin d'installer
+watchdog==4.0.1       # Surveillance du système de fichiers
+psutil==5.9.8         # Informations système et processus
+requests==2.31.0      # Requêtes HTTP pour les mises à jour
+schedule==1.2.1       # Planification de tâches
