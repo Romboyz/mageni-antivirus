@@ -1,34 +1,45 @@
-# Environnement virtuel
+# Environnements virtuels
 venv/
+.venv/
 env/
-ENV/
 
-# Cache Python
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
 
-# Base de données
-*.db
-*.sqlite
+# Données et modèles (trop lourds pour Git)
+data/quarantine/
+data/logs/
+data/*.db
+data/*.db-journal
+data/models/*.pkl
+data/ember/
+data/ember_small/
 
-# Fichiers de quarantaine
-data/quarantine/*
-!data/quarantine/.gitkeep
-
-# Logs
-*.log
-data/logs/*
-!data/logs/.gitkeep
-
-# Configuration sensible
+# Fichiers de configuration locaux
 config_local.py
-*.env
+.mageni.lock
+
+# Build
+build/
+dist/
+dist_expo/
+*.spec.bak
+build_output.txt
 
 # IDE
 .vscode/
 .idea/
+*.swp
 
-# Système d'exploitation
-.DS_Store
-Thumbs.db
+# Fichiers temporaires
+*.tmp
+*.bak
+backup/
+
+# Dataset EMBER (volumineux)
+*.dat
+*.npy

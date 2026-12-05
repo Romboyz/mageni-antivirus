@@ -1,0 +1,41 @@
+{
+  "version": "1.0",
+  "tasks": [
+    {
+      "id": "weekly_sunday_20261001081329",
+      "type": "weekly",
+      "day": "sunday",
+      "time": "02:00",
+      "scan_type": "FULL",
+      "target": "",
+      "created": "2026-10-01T08:13:29.131102"
+    },
+    {
+      "id": "interval_20261001081329",
+      "type": "interval",
+      "hours": 0,
+      "minutes": 1,
+      "scan_type": "QUICK",
+      "target": "",
+      "created": "2026-10-01T08:13:29.136751"
+    },
+    {
+      "id": "weekly_sunday_20261001081548",
+      "type": "weekly",
+      "day": "sunday",
+      "time": "02:00",
+      "scan_type": "FULL",
+      "target": "",
+      "created": "2026-10-01T08:15:48.459492"
+    },
+    {
+      "id": "interval_20261001081548",
+      "type": "interval",
+      "hours": 0,
+      "minutes": 1,
+      "scan_type": "QUICK",
+      "target": "",
+      "created": "2026-10-01T08:15:48.465053"
+    }
+  ]
+}

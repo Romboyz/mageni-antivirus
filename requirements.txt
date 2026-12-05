@@ -4,3 +4,11 @@ watchdog==4.0.1       # Surveillance du système de fichiers
 psutil==5.9.8         # Informations système et processus
 requests==2.31.0      # Requêtes HTTP pour les mises à jour
 schedule==1.2.1       # Planification de tâches
+pystray==0.19.5
+Pillow==10.3.0
+scikit-learn==1.4.2
+numpy==1.26.4
+
+# Dépendances de développement
+pytest==8.0.0
+pytest-cov==4.1.0

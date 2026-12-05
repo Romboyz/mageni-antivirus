@@ -1,0 +1,148 @@
+{
+  "version": "1.0",
+  "last_updated": "2025-01-01",
+  "rules": [
+    {
+      "id": "H001",
+      "name": "Executable in Temp Folder",
+      "description": "Suspicious executable in Windows temp directory",
+      "severity": "HIGH",
+      "enabled": true,
+      "conditions": {
+        "type": "path_pattern",
+        "patterns": ["\\\\Temp\\\\", "\\\\tmp\\\\", "AppData\\\\Local\\\\Temp"],
+        "extensions": [".exe", ".dll", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".com", ".pif", ".msi", ".jar"],
+        "whitelist_paths": [
+          "\\\\nodejs\\\\",
+          "\\\\npm\\\\",
+          "\\\\npm-cache\\\\",
+          "\\\\python\\\\",
+          "\\\\pip-",
+          "\\\\dotnet\\\\",
+          "\\\\nuget\\\\",
+          "\\\\vscode\\\\",
+          "\\\\chrome\\\\",
+          "\\\\edge\\\\",
+          "\\\\firefox\\\\",
+          "\\\\teams\\\\",
+          "\\\\discord\\\\",
+          "\\\\slack\\\\",
+          "\\\\zoom\\\\",
+          "\\\\spotify\\\\",
+          "\\\\steam\\\\",
+          "\\\\onedrive\\\\",
+          "\\\\dropbox\\\\",
+          "\\\\microsoftedge",
+          "\\\\windows\\\\",
+          "\\\\winrar",
+          "\\\\7z",
+          "\\\\winscp",
+          "\\\\notepad++"
+        ]
+    }
+    },
+    {
+      "id": "H002",
+      "name": "Double Extension",
+      "description": "File with misleading double extension",
+      "severity": "HIGH",
+      "enabled": true,
+      "conditions": {
+        "type": "filename_pattern",
+        "patterns": ["\\.pdf\\.exe$", "\\.jpg\\.exe$", "\\.doc\\.exe$", "\\.txt\\.exe$", "\\.pdf\\.scr$", "\\.jpg\\.scr$"]
+      }
+    },
+    {
+      "id": "H003",
+      "name": "Suspicious PowerShell Command",
+      "description": "File content contains obfuscated PowerShell",
+      "severity": "CRITICAL",
+      "enabled": true,
+      "conditions": {
+        "type": "content_pattern",
+        "patterns": ["powershell.*-enc", "powershell.*-e ", "Invoke-Expression", "IEX\\(", "DownloadString"]
+      }
+    },
+    {
+      "id": "H004",
+      "name": "Hidden Executable",
+      "description": "Hidden file with executable extension",
+      "severity": "MEDIUM",
+      "enabled": true,
+      "conditions": {
+        "type": "attribute_check",
+        "require_hidden": true,
+        "extensions": [".exe", ".dll", ".scr", ".bat", ".cmd", ".ps1", ".vbs"]
+      }
+    },
+    {
+      "id": "H005",
+      "name": "System File Outside System32",
+      "description": "File named like a system file but outside system folders",
+      "severity": "HIGH",
+      "enabled": true,
+      "conditions": {
+        "type": "filename_pattern",
+        "patterns": ["^svchost\\.exe$", "^lsass\\.exe$", "^csrss\\.exe$", "^winlogon\\.exe$", "^services\\.exe$", "^explorer\\.exe$"]
+      }
+    },
+    {
+      "id": "H006",
+      "name": "Suspicious Registry Script",
+      "description": "File contains registry modification commands",
+      "severity": "HIGH",
+      "enabled": true,
+      "conditions": {
+        "type": "content_pattern",
+        "patterns": ["reg add.*Run", "reg add.*RunOnce", "HKEY_LOCAL_MACHINE.*Run", "CurrentVersion\\\\\\\\Run"]
+      }
+    },
+    {
+      "id": "H007",
+      "name": "Encoded Base64 Content",
+      "description": "File contains large base64 encoded strings (possible obfuscation)",
+      "severity": "LOW",
+      "enabled": true,
+      "conditions": {
+        "type": "content_pattern",
+        "patterns": ["(?:[A-Za-z0-9+/]{500,}={0,2})"],
+        "extensions": [".exe", ".dll", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".hta"]
+      }
+    },
+    {
+      "id": "H008",
+      "name": "Suspicious Auto-execution",
+      "description": "File contains auto-execution mechanisms",
+      "severity": "HIGH",
+      "enabled": true,
+      "conditions": {
+        "type": "content_pattern",
+        "patterns": ["schtasks.*/create", "Startup.*\\.lnk", "CurrentVersion\\\\\\\\Explorer\\\\\\\\Shell Folders"]
+      }
+    },
+    {
+      "id": "H009",
+      "name": "Dangerous File Extension in User Folder",
+      "description": "Executable in user document folder",
+      "severity": "MEDIUM",
+      "enabled": true,
+      "conditions": {
+        "type": "path_pattern",
+        "patterns": ["\\\\Documents\\\\", "\\\\Downloads\\\\", "\\\\Desktop\\\\"],
+        "extensions": [".exe", ".dll", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".com", ".pif", ".msi", ".jar"]
+      }
+    },
+    {
+      "id": "H010",
+      "name": "Very Small Executable",
+      "description": "Unusually small executable (dropper)",
+      "severity": "MEDIUM",
+      "enabled": true,
+      "conditions": {
+        "type": "size_check",
+        "max_size": 10240,
+        "extensions": [".exe", ".dll", ".scr"]
+      }
+    }
+  ]
+}
