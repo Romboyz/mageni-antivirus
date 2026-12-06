@@ -43,3 +43,19 @@ backup/
 # Dataset EMBER (volumineux)
 *.dat
 *.npy
+
+# Fichiers de test
+test_*.exe
+test_*.txt
+test_*.py
+
+# Scripts de patch temporaires
+patch_*.py
+fix_*.py
+rebuild_ember_*.py
+train_ember*.py
+create_small_dat.py
+prepare_ember_data.py
+diagnostic_ember.py
+inspect_dat.py
+check_features.py
