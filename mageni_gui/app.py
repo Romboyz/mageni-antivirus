@@ -179,7 +179,11 @@ class MageniApp:
         elif view_name == "help":
             return HelpView(self.content_area, on_status=self._set_status)
         elif view_name == "settings":
-            return SettingsView(self.content_area, on_status=self._set_status)
+            return SettingsView(
+                self.content_area,
+                on_status=self._set_status,
+                on_settings_saved=self._on_settings_saved
+            )
         else:
             frame = tk.Frame(self.content_area, bg=Colors.BG_PRIMARY)
             tk.Label(
@@ -799,6 +803,24 @@ class MageniApp:
                 self.statusbar.set_status("Protection temps réel active", "success")
         
         self.root.after(0, do_toggle)
+
+    def _on_settings_saved(self):
+        """
+        Appelé quand les paramètres sont sauvegardés.
+
+        Si l'IA a été activée/désactivée, il faut recréer le protecteur
+        temps réel pour qu'il utilise le nouveau scanner.
+        """
+        logger.info("🔄 Paramètres sauvegardés, rechargement de la protection temps réel...")
+
+        was_enabled = self.realtime_enabled
+        if was_enabled:
+            self.stop_realtime_protection()
+
+        if was_enabled:
+            self.root.after(500, self.start_realtime_protection)
+
+        self._update_status_stats()
     
     def _on_window_close(self):
         """

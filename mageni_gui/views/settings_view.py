@@ -16,9 +16,10 @@ logger = get_logger()
 class SettingsView(tk.Frame):
     """Vue des paramètres."""
     
-    def __init__(self, parent, on_status: callable = None):
+    def __init__(self, parent, on_status: callable = None, on_settings_saved: callable = None):
         super().__init__(parent, bg=Colors.BG_PRIMARY)
         self.on_status = on_status or (lambda *a, **kw: None)
+        self.on_settings_saved = on_settings_saved or (lambda: None)
         
         self.db = Database()
         

@@ -21,6 +21,7 @@ from mageni_core.utils.logger import get_logger
 from mageni_core.utils.file_utils import scan_directory, is_safe_path
 from mageni_core.engine.signature_detector import SignatureDetector
 from mageni_core.engine.heuristic_detector import HeuristicDetector
+from mageni_core.engine.yara_detector import YaraDetector
 from mageni_core.engine.threat_analyzer import ThreatAnalyzer, AnalysisResult, Verdict
 from mageni_core.utils.scan_cache import ScanCache
 from mageni_core.management.database import Database
@@ -73,6 +74,7 @@ class Scanner:
         """Initialise le scanner avec tous les composants."""
         self.signature_detector = SignatureDetector()
         self.heuristic_detector = HeuristicDetector()
+        self.yara_detector = YaraDetector()
         self.analyzer = ThreatAnalyzer()
         self.ai_detector = AIDetector()
 
@@ -103,6 +105,7 @@ class Scanner:
         
         sig_ok = self.signature_detector.load_signatures()
         heur_ok = self.heuristic_detector.load_rules()
+        yara_ok = self.yara_detector.load_rules()
 
         # Charge l'IA (optionnel) — UNIQUEMENT si activée dans les settings
         ai_ok = False
@@ -116,6 +119,7 @@ class Scanner:
             logger.info("✅ Scanner prêt")
             logger.info(f"   Signatures : {self.signature_detector.total_signatures}")
             logger.info(f"   Règles heuristiques : {self.heuristic_detector.total_rules}")
+            logger.info(f"   Règles YARA : {'✅' if yara_ok else '⏸️ non chargées'}")
             logger.info(f"   IA locale : {'✅' if ai_ok else '⏸️ non disponible'}")
 
             # Nettoie le cache si trop grand
@@ -192,6 +196,10 @@ class Scanner:
         
         # 2. Détection heuristique (rapide)
         heur_threats = self.heuristic_detector.check_file(filepath)
+
+        # 2bis. Détection YARA
+        yara_threats = self.yara_detector.check_file(filepath)
+        heur_threats.extend(yara_threats)
         
         # 3. Analyse signatures + heuristique AVANT l'IA
         #    (pour connaître le verdict FINAL après filtrage des faux positifs)
