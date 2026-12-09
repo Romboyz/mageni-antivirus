@@ -119,7 +119,7 @@ class Scanner:
         if self._is_ready:
             logger.info("✅ Scanner prêt")
             logger.info(f"   Signatures : {self.signature_detector.total_signatures}")
-            logger.info(f"   Règles heuristiques : {self.heuristic_detector.total_rules}")
+            logger.info(f"   Règles heuristiques : ⏸️ désactivées (remplacées par Sysmon)")
             logger.info(f"   Règles YARA : {'✅' if yara_ok else '⏸️ non chargées'}")
             logger.info(f"   IA locale : {'✅' if ai_ok else '⏸️ non disponible'}")
 
