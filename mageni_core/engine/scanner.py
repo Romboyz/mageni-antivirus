@@ -104,7 +104,8 @@ class Scanner:
         logger.info("🔧 Initialisation du scanner Mageni...")
         
         sig_ok = self.signature_detector.load_signatures()
-        heur_ok = self.heuristic_detector.load_rules()
+        # heur_ok = self.heuristic_detector.load_rules()
+        heur_ok = True # Désactivé (remplacé par Sysmon)
         yara_ok = self.yara_detector.load_rules()
 
         # Charge l'IA (optionnel) — UNIQUEMENT si activée dans les settings
@@ -195,7 +196,9 @@ class Scanner:
         sig_threats = [sig_threat] if sig_threat else []
         
         # 2. Détection heuristique (rapide)
-        heur_threats = self.heuristic_detector.check_file(filepath)
+        # Heuristique désactivée (remplacée par Sysmon)
+        # heur_threats = self.heuristic_detector.check_file(filepath)
+        heur_threats = []
 
         # 2bis. Détection YARA
         yara_threats = self.yara_detector.check_file(filepath)

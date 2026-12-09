@@ -129,6 +129,59 @@ SUSPICIOUS_PATTERNS = [
         "HIGH",
         "Script PowerShell créé dans le dossier Startup"
     ),
+
+        # Event ID 1 : Process Create (suite)
+
+    (1, lambda data: (
+        'svchost.exe' in data.get('Image', '').lower() and
+        '\\windows\\system32' not in data.get('Image', '').lower() and
+        '\\windows\\syswow64' not in data.get('Image', '').lower()
+    ), "CRITICAL", "svchost.exe lancé hors de System32 (usurpation)"),
+
+    (1, lambda data: (
+        'lsass.exe' in data.get('Image', '').lower() and
+        '\\windows\\system32' not in data.get('Image', '').lower()
+    ), "CRITICAL", "lsass.exe lancé hors de System32 (usurpation)"),
+
+    (1, lambda data: (
+        'reg.exe' in data.get('Image', '').lower() and
+        ('add' in data.get('CommandLine', '').lower() and
+        ('run' in data.get('CommandLine', '').lower() or
+        'runonce' in data.get('CommandLine', '').lower()))
+    ), "HIGH", "Modification du registre pour auto-exécution (Run/RunOnce)"),
+
+    (1, lambda data: (
+        'schtasks.exe' in data.get('Image', '').lower() and
+        '/create' in data.get('CommandLine', '').lower()
+    ), "HIGH", "Création d'une tâche planifiée (persistence)"),
+
+    # Event ID 11 : File Create (suite)
+
+    (11, lambda data: (
+        data.get('TargetFilename', '').lower().count('.') >= 2 and
+        ('.pdf.exe' in data.get('TargetFilename', '').lower() or
+        '.jpg.exe' in data.get('TargetFilename', '').lower() or
+        '.doc.exe' in data.get('TargetFilename', '').lower() or
+        '.txt.exe' in data.get('TargetFilename', '').lower())
+    ), "HIGH", "Fichier avec double extension (ex: .pdf.exe)"),
+
+    (11, lambda data: (
+        'svchost.exe' in data.get('TargetFilename', '').lower() and
+        '\\windows\\system32' not in data.get('TargetFilename', '').lower()
+    ), "CRITICAL", "svchost.exe créé hors de System32"),
+
+    (11, lambda data: (
+        '.exe' in data.get('TargetFilename', '').lower() and
+        ('\\startup\\' in data.get('TargetFilename', '').lower() or
+        '\\appdata\\roaming\\microsoft\\windows\\start menu\\programs\\startup' in data.get('TargetFilename', '').lower())
+    ), "HIGH", "Exécutable créé dans le dossier Startup"),
+
+    # Event ID 13 : Registry Set Value (persistence)
+
+    (13, lambda data: (
+        'run' in data.get('TargetObject', '').lower() and
+        'currentversion' in data.get('TargetObject', '').lower()
+    ), "HIGH", "Modification d'une clé de registre Run (persistence)"),
 ]
 
 
