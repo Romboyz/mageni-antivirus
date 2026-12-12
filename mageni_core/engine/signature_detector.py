@@ -1,3 +1,4 @@
+import os
 # Module de detection par signatures pour Mageni Antivirus ( pour la detection des menaces)
 
 # typing : Pour les annotations de type
@@ -81,43 +82,37 @@ class SignatureDetector: # Detecteur de manaces par signatures
         return self._is_loaded
 
     def load_signatures(self, signature_file: str = None) -> bool:
+        """
+        Charge les signatures depuis le fichier texte principal ET depuis
+        le fichier de hachages prx-sd (MalwareBazaar) si présent.
+
+        Formats supportés :
+        - Format pipe (historique) : HASH|NOM|NIVEAU|DESCRIPTION
+        - Format espace (prx-sd) : HASH NOM_DU_MALWARE
+        """
         if signature_file is None:
             try:
                 from config import SIGNATURE_FILE
                 signature_file = SIGNATURE_FILE
             except ImportError:
                 signature_file = "data/signatures/malware_signatures.txt"
-                
-        """
-        Charge les signatures depuis le fichier texte.
-        
-        Format du fichier attendu :
-        HASH_SHA256|NOM_MALWARE|NIVEAU|DESCRIPTION
-        
-        Args:
-            signature_file: Chemin du fichier de signatures
-        
-        Returns:
-            True si le chargement a réussi, False sinon
-        """
+
         logger.info(f"📂 Chargement des signatures depuis : {signature_file}")
-        
+
+        loaded_count = 0
+        error_count = 0
+
         try:
+            # --- 1. Chargement du fichier principal (format pipe) ---
             with open(signature_file, 'r', encoding='utf-8') as file:
-                
-                loaded_count = 0
-                error_count = 0
-                
                 for line_number, line in enumerate(file, 1):
                     line = line.strip()
-                    
-                    # Ignore lignes vides et commentaires
+
                     if not line or line.startswith('#'):
                         continue
-                    
+
                     try:
                         parts = line.split('|')
-                        
                         if len(parts) != 4:
                             logger.warning(
                                 f"⚠️ Ligne {line_number} ignorée : "
@@ -125,54 +120,89 @@ class SignatureDetector: # Detecteur de manaces par signatures
                             )
                             error_count += 1
                             continue
-                        
+
                         hash_value = parts[0].strip()
                         malware_name = parts[1].strip()
                         threat_level = parts[2].strip()
                         description = parts[3].strip()
-                        
-                        # Vérifie la longueur du hash SHA256
+
                         if len(hash_value) != 64:
-                            logger.warning(
-                                f"⚠️ Ligne {line_number} : hash invalide "
-                                f"(longueur {len(hash_value)})"
-                            )
                             error_count += 1
                             continue
-                        
+
                         threat = ThreatInfo(
                             hash_value=hash_value,
                             malware_name=malware_name,
                             threat_level=threat_level,
                             description=description
                         )
-                        
                         self._signatures[hash_value.lower()] = threat
                         loaded_count += 1
-                        
+
                     except Exception as e:
                         logger.error(f"❌ Erreur ligne {line_number} : {e}")
                         error_count += 1
-                        continue
-                
-                # IMPORTANT : mettre à jour les stats SANS condition
-                self._is_loaded = True
-                
-                logger.info(
-                    f"✅ Signatures chargées : {loaded_count} "
-                    f"(erreurs : {error_count})"
-                )
-                return True
-                
+
+            logger.info(
+                f"✅ Signatures principales chargées : {loaded_count} "
+                f"(erreurs : {error_count})"
+            )
+
         except FileNotFoundError:
             logger.error(f"❌ Fichier introuvable : {signature_file}")
-            return False
         except PermissionError:
             logger.error(f"🔒 Permission refusée : {signature_file}")
-            return False
         except Exception as e:
             logger.error(f"❌ Erreur inattendue : {e}")
-            return False
+
+        # --- 2. Chargement du fichier prx-sd (format espace) ---
+        prx_file = "data/signatures/prx/malwarebazaar.txt"
+        prx_loaded = 0
+
+        if os.path.exists(prx_file):
+            logger.info(f"📂 Chargement des signatures prx-sd : {prx_file}")
+            try:
+                with open(prx_file, 'r', encoding='utf-8', errors='ignore') as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line or line.startswith('#'):
+                            continue
+
+                        # Format : "hash malware_name" (séparé par espace)
+                        parts = line.split(maxsplit=1)
+                        if len(parts) < 2:
+                            continue
+
+                        hash_val = parts[0].strip().lower()
+                        name = parts[1].strip()
+
+                        if len(hash_val) != 64:
+                            continue
+
+                        # N'écrase pas une signature existante (priorité au fichier principal)
+                        if hash_val not in self._signatures:
+                            self._signatures[hash_val] = ThreatInfo(
+                                hash_value=hash_val,
+                                malware_name=name,
+                                threat_level="HIGH",
+                                description="Signature prx-sd (MalwareBazaar)"
+                            )
+                            prx_loaded += 1
+
+                logger.info(f"✅ Signatures prx-sd chargées : {prx_loaded}")
+            except Exception as e:
+                logger.error(f"❌ Erreur chargement prx-sd : {e}")
+        else:
+            logger.info(f"ℹ️ Fichier prx-sd non trouvé : {prx_file}")
+
+        # --- 3. Mise à jour des stats ---
+        self._is_loaded = True
+        logger.info(
+            f"✅ Total signatures chargées : {len(self._signatures)} "
+            f"(principal: {loaded_count}, prx-sd: {prx_loaded})"
+        )
+
+        return True
 
     def check_file(self, filepath: str) -> Optional[ThreatInfo]:
         """
