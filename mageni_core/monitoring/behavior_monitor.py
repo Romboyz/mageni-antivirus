@@ -392,13 +392,11 @@ class BehaviorMonitor:
             return []
         alerts = []
         
-        # Lance les vérifications
+        # Lance UNIQUEMENT les vérifications uniques à psutil.
+        # Les checks de chemin/nom sont couverts par Sysmon.
         for check in (
-            self._check_name_spoofing,
-            self._check_suspicious_path,
-            self._check_suspicious_launch_location,
-            self._check_high_cpu,
-            self._check_many_connections,
+            self._check_high_cpu,          # CPU anormal (crypto-mining)
+            self._check_many_connections,  # Connexions réseau anormales
         ):
             try:
                 alert = check(snapshot)
