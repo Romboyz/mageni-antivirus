@@ -180,7 +180,17 @@ SUSPICIOUS_PATTERNS = [
 
     (13, lambda data: (
         'run' in data.get('TargetObject', '').lower() and
-        'currentversion' in data.get('TargetObject', '').lower()
+        'currentversion' in data.get('TargetObject', '').lower() and
+        # Exclut les navigateurs et logiciels légitimes connus
+        'msedge' not in data.get('Image', '').lower() and
+        'chrome' not in data.get('Image', '').lower() and
+        'firefox' not in data.get('Image', '').lower() and
+        'teams' not in data.get('Image', '').lower() and
+        'discord' not in data.get('Image', '').lower() and
+        'onedrive' not in data.get('Image', '').lower() and
+        # Exclut les programmes d'installation
+        'msiexec' not in data.get('Image', '').lower() and
+        'setup' not in data.get('Image', '').lower()
     ), "HIGH", "Modification d'une clé de registre Run (persistence)"),
 ]
 
