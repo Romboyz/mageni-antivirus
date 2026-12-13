@@ -204,6 +204,61 @@ class SignatureDetector: # Detecteur de manaces par signatures
 
         return True
 
+    def update_prx_signatures(self, url: str = None) -> bool:
+        """
+        Télécharge le fichier de hachages prx-sd (MalwareBazaar)
+        et recharge les signatures.
+
+        Args:
+            url: URL alternative (défaut: dépôt GitHub officiel)
+
+        Returns:
+            True si la mise à jour a réussi
+        """
+        import requests
+        import os
+
+        if url is None:
+            url = (
+                "https://raw.githubusercontent.com/openprx/"
+                "prx-sd-signatures/main/hashes/sha256/malwarebazaar.txt"
+            )
+
+        prx_file = "data/signatures/prx/malwarebazaar.txt"
+        os.makedirs(os.path.dirname(prx_file), exist_ok=True)
+        temp_file = prx_file + ".tmp"
+
+        logger.info(f"🌐 Téléchargement des signatures prx-sd depuis : {url}")
+
+        try:
+            response = requests.get(url, timeout=30, stream=True)
+            response.raise_for_status()
+
+            # Écrit par blocs
+            with open(temp_file, 'wb') as f:
+                for chunk in response.iter_content(chunk_size=8192):
+                    if chunk:
+                        f.write(chunk)
+
+            # Remplace atomiquement
+            os.replace(temp_file, prx_file)
+
+            logger.info(f"✅ Fichier prx-sd téléchargé : {prx_file}")
+
+            # Recharge les signatures
+            return self.reload_signatures()
+
+        except requests.exceptions.RequestException as e:
+            logger.error(f"❌ Erreur téléchargement prx-sd : {e}")
+            if os.path.exists(temp_file):
+                os.remove(temp_file)
+            return False
+        except Exception as e:
+            logger.error(f"❌ Erreur inattendue : {e}")
+            if os.path.exists(temp_file):
+                os.remove(temp_file)
+            return False
+
     def check_file(self, filepath: str) -> Optional[ThreatInfo]:
         """
         Vérifie si un fichier correspond à une signature connue.
