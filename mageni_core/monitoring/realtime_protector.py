@@ -16,6 +16,7 @@ Notions utilisées :
 import os
 import time
 import threading
+import queue
 from typing import List, Optional, Callable, Dict
 from datetime import datetime
 
@@ -124,15 +125,7 @@ class RealtimeProtector:
     def __init__(self, 
                  scanner: Optional[Scanner] = None,
                  on_threat: Optional[Callable] = None):
-        """
-        Initialise le protecteur.
-        
-        Args:
-            scanner: Scanner à utiliser (créé si None)
-            on_threat: Callback appelé quand une menace est détectée
-                       Signature: callback(filepath, result)
-        """
-        # Scanner partagé
+        # Scanner partagé (d'abord !)
         if scanner is None:
             scanner = Scanner()
             scanner.initialize()
@@ -141,18 +134,17 @@ class RealtimeProtector:
         # Callback
         self.on_threat = on_threat
         
-        # Observers watchdog (un par dossier surveillé)
+        # Observers watchdog
         self._observers: List[Observer] = []
         
         # État
         self._running = False
         
-        # Debouncing : garde le timestamp du dernier événement par fichier
+        # Debouncing
         self._recent_events: Dict[str, float] = {}
         self._debounce_lock = threading.Lock()
 
-        # Anti-doublon : garde les fichiers déjà alertés récemment
-        # { filepath: timestamp }
+        # Anti-doublon
         self._alerted_files: Dict[str, float] = {}
         self._alerted_lock = threading.Lock()
         
@@ -161,6 +153,23 @@ class RealtimeProtector:
         self._threats_found = 0
         self._events_received = 0
         self._events_skipped = 0
+
+        # Événement d'arrêt pour les workers
+        self._stop_event = threading.Event()
+
+        # File d'attente et workers (APRÈS le scanner)
+        self._queue = queue.Queue()
+        self._workers = []
+        self._num_workers = 2
+
+        for i in range(self._num_workers):
+            t = threading.Thread(
+                target=self._worker_loop,
+                daemon=True,
+                name=f"MageniRealtimeWorker_{i}"
+            )
+            t.start()
+            self._workers.append(t)
     
     def _should_skip_file(self, filepath: str) -> bool:
         """
@@ -279,15 +288,24 @@ class RealtimeProtector:
             logger.debug(f"⏭️ Débouncé : {filepath}")
             return
         
-        # Lance l'analyse dans un thread séparé
-        # (watchdog ne doit pas être bloqué)
-        thread = threading.Thread(
-            target=self._analyze_file_safely,
-            args=(filepath, event_type),
-            daemon=True,
-            name=f"RealtimeScan_{os.path.basename(filepath)}"
-        )
-        thread.start()
+        # Ajoute le fichier à la file d'attente (pas de thread par fichier)
+        self._queue.put((filepath, event_type))
+
+    def _worker_loop(self):
+        """Boucle de traitement des fichiers dans la file d'attente."""
+        while not self._stop_event.is_set():
+            try:
+                filepath, event_type = self._queue.get(timeout=1)
+                try:
+                    self._analyze_file_safely(filepath, event_type)
+                except Exception as e:
+                    logger.error(f"Erreur worker analyse {filepath} : {e}")
+                finally:
+                    self._queue.task_done()
+            except queue.Empty:
+                continue
+            except Exception as e:
+                logger.error(f"Erreur worker loop : {e}")
     
     def _analyze_file_safely(self, filepath: str, event_type: str) -> None:
         """
@@ -341,32 +359,24 @@ class RealtimeProtector:
             logger.error(f"❌ Erreur analyse temps réel : {e}")
     
     def start(self, paths: Optional[List[str]] = None) -> bool:
-        """
-        Démarre la protection temps réel.
-        
-        Args:
-            paths: Dossiers à surveiller (utilise DEFAULT_WATCH_PATHS si None)
-        
-        Returns:
-            True si le démarrage a réussi
-        """
+        """Démarre la protection temps réel."""
         if self._running:
             logger.warning("⚠️ Protection temps réel déjà active")
             return False
-        
+
+        # Réinitialise l'événement d'arrêt
+        self._stop_event.clear()
+
         paths = paths or DEFAULT_WATCH_PATHS
-        
-        # Filtre les chemins existants
         valid_paths = [p for p in paths if os.path.exists(p)]
-        
+
         if not valid_paths:
             logger.error("❌ Aucun dossier valide à surveiller")
             return False
-        
+
         logger.info(f"🛡️ Démarrage de la protection temps réel")
         logger.info(f"   Dossiers surveillés : {len(valid_paths)}")
-        
-        # Crée un observer par dossier
+
         for path in valid_paths:
             try:
                 handler = MageniFileHandler(self)
@@ -377,37 +387,44 @@ class RealtimeProtector:
                 logger.info(f"   ✅ Surveillance : {path}")
             except Exception as e:
                 logger.error(f"   ❌ Impossible de surveiller {path} : {e}")
-        
+
         if not self._observers:
             logger.error("❌ Aucun observer démarré")
             return False
-        
+
         self._running = True
         logger.info("✅ Protection temps réel active")
         return True
     
-    def stop(self) -> None:
-        """Arrête la protection temps réel."""
+    def stop(self):
         if not self._running:
             return
-        
+
         logger.info("⏹️ Arrêt de la protection temps réel...")
-        
+
+        # Arrête les observers
         for observer in self._observers:
             try:
                 observer.stop()
             except Exception:
                 pass
-        
         for observer in self._observers:
             try:
                 observer.join(timeout=5)
             except Exception:
                 pass
-        
         self._observers.clear()
+
+        # Demande l'arrêt des workers
+        self._stop_event.set()
+
+        # Attend que la file d'attente soit vide (max 10s)
+        try:
+            self._queue.join()
+        except Exception:
+            pass
+
         self._running = False
-        
         logger.info("✅ Protection temps réel arrêtée")
     
     def is_running(self) -> bool:
