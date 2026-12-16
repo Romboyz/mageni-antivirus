@@ -58,67 +58,184 @@ def _get_key_path(data_dir: str) -> str:
     return os.path.join(data_dir, MASTER_KEY_FILE)
 
 
-def load_or_create_master_key(data_dir: str) -> bytes:
+# ============================================================================
+# GESTION DE LA CLÉ MAÎTRE (DPAPI + permissions)
+# ============================================================================
+
+# Marqueur pour distinguer une clé DPAPI d'une clé en clair
+DPAPI_MAGIC = b"DPAPI1"
+
+
+def _protect_with_dpapi(data: bytes) -> Optional[bytes]:
     """
-    Charge la clé maître depuis le disque, ou la crée si elle n'existe pas.
-
-    La clé est stockée dans un fichier avec permissions restreintes (0o600).
-    Sous Windows, on utilise l'attribut "caché" + ACL utilisateur.
-
-    Args:
-        data_dir: Dossier où stocker la clé (ex: data/)
-
+    Chiffre des données avec Windows DPAPI (compte utilisateur courant).
+    
     Returns:
-        Clé de 32 bytes (AES-256)
+        Blob chiffré ou None si DPAPI indisponible
     """
-    key_path = _get_key_path(data_dir)
-
-    if os.path.exists(key_path):
-        try:
-            with open(key_path, "rb") as f:
-                key = f.read()
-            if len(key) == KEY_SIZE:
-                return key
-            logger.warning(f"⚠️ Clé maître corrompue (taille {len(key)}), régénération")
-        except IOError as e:
-            logger.error(f"❌ Impossible de lire la clé maître : {e}")
-            # On continue pour la régénérer
-
-    # Génère une nouvelle clé
-    logger.info("🔑 Génération d'une nouvelle clé maître AES-256")
-    key = os.urandom(KEY_SIZE)
-
     try:
-        # Écrit avec permissions restreintes
-        os.makedirs(os.path.dirname(key_path) or ".", exist_ok=True)
-        with open(key_path, "wb") as f:
-            f.write(key)
-        _restrict_permissions(key_path)
-    except IOError as e:
-        logger.error(f"❌ Impossible d'écrire la clé maître : {e}")
+        import win32crypt
+        # CRYPTPROTECT_UI_FORBIDDEN = pas de prompt UI
+        encrypted = win32crypt.CryptProtectData(
+            data,
+            "MageniMasterKey",
+            None,
+            None,
+            None,
+            0x01  # CRYPTPROTECT_UI_FORBIDDEN
+        )
+        return encrypted
+    except ImportError:
+        logger.debug("⚠️ win32crypt non disponible (pywin32 manquant)")
+        return None
+    except Exception as e:
+        logger.warning(f"⚠️ DPAPI chiffrement échoué : {e}")
+        return None
 
-    return key
+
+def _unprotect_with_dpapi(blob: bytes) -> Optional[bytes]:
+    """
+    Déchiffre des données avec Windows DPAPI.
+    
+    Returns:
+        Données en clair ou None si échec
+    """
+    try:
+        import win32crypt
+        _, decrypted = win32crypt.CryptUnprotectData(
+            blob,
+            None,
+            None,
+            None,
+            0x01  # CRYPTPROTECT_UI_FORBIDDEN
+        )
+        return decrypted
+    except ImportError:
+        return None
+    except Exception as e:
+        logger.warning(f"⚠️ DPAPI déchiffrement échoué : {e}")
+        return None
 
 
 def _restrict_permissions(path: str) -> None:
     """
-    Restreint les permissions d'un fichier (lecture/écriture propriétaire uniquement).
-
-    Sous Windows, on utilise l'attribut "caché". Les ACL complètes
-    nécessitent pywin32, mais ce n'est pas critique ici.
+    Restreint les permissions d'un fichier :
+    - Windows : icacls (SYSTEM + Administrateurs + utilisateur courant)
+    - Unix : chmod 0o600
     """
     try:
         if os.name == "nt":
-            # Sous Windows : cache le fichier
-            import ctypes
-            FILE_ATTRIBUTE_HIDDEN = 0x2
-            ctypes.windll.kernel32.SetFileAttributesW(path, FILE_ATTRIBUTE_HIDDEN)
+            import subprocess
+            username = os.environ.get("USERNAME", "")
+            # Construit la liste des SID autorisés
+            # SYSTEM = S-1-5-18, Administrateurs = S-1-5-32-544
+            # Utilisateur courant = *SID via %USERNAME%
+            cmd = [
+                "icacls", path,
+                "/inheritance:r",           # Supprime l'héritage
+                "/grant:r", "SYSTEM:F",     # SYSTEM : Full
+                "/grant:r", "Administrators:F",  # Admins : Full
+            ]
+            if username:
+                cmd.extend(["/grant:r", f"{username}:F"])
+            
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=10
+            )
+            if result.returncode != 0:
+                logger.debug(f"icacls warning : {result.stderr.strip()}")
+            else:
+                logger.debug(f"🔒 Permissions restreintes : {path}")
         else:
-            # Sous Unix : chmod 0o600
             os.chmod(path, 0o600)
     except Exception as e:
         logger.debug(f"Permissions non restreintes sur {path} : {e}")
 
+
+def load_or_create_master_key(data_dir: str) -> bytes:
+    """
+    Charge la clé maître depuis le disque, ou la crée si elle n'existe pas.
+    
+    Format du fichier :
+    - Si commence par DPAPI1 → chiffré avec DPAPI
+    - Sinon → clé en clair (legacy, migrée automatiquement)
+    
+    Args:
+        data_dir: Dossier où stocker la clé (ex: data/)
+    
+    Returns:
+        Clé de 32 bytes (AES-256)
+    """
+    key_path = _get_key_path(data_dir)
+    
+    if os.path.exists(key_path):
+        try:
+            with open(key_path, "rb") as f:
+                raw = f.read()
+            
+            # Cas 1 : clé chiffrée DPAPI
+            if raw.startswith(DPAPI_MAGIC):
+                blob = raw[len(DPAPI_MAGIC):]
+                key = _unprotect_with_dpapi(blob)
+                if key is not None and len(key) == KEY_SIZE:
+                    logger.debug("🔓 Clé maître déchiffrée via DPAPI")
+                    return key
+                logger.warning("⚠️ Déchiffrement DPAPI échoué, régénération")
+            
+            # Cas 2 : clé en clair (legacy)
+            elif len(raw) == KEY_SIZE:
+                logger.info("🔓 Clé maître en clair détectée, migration vers DPAPI...")
+                key = raw
+                # Tente de migrer vers DPAPI
+                encrypted = _protect_with_dpapi(key)
+                if encrypted is not None:
+                    try:
+                        with open(key_path, "wb") as f:
+                            f.write(DPAPI_MAGIC + encrypted)
+                        _restrict_permissions(key_path)
+                        logger.info("✅ Clé maître migrée vers DPAPI")
+                    except IOError as e:
+                        logger.warning(f"⚠️ Migration DPAPI échouée : {e}")
+                else:
+                    # DPAPI indisponible : garde en clair mais restreint les permissions
+                    _restrict_permissions(key_path)
+                    logger.info("ℹ️ Clé maître conservée en clair (DPAPI indisponible)")
+                return key
+            
+            else:
+                logger.warning(f"⚠️ Clé maître corrompue (taille {len(raw)}), régénération")
+        
+        except IOError as e:
+            logger.error(f"❌ Impossible de lire la clé maître : {e}")
+    
+    # Génère une nouvelle clé
+    logger.info("🔑 Génération d'une nouvelle clé maître AES-256")
+    key = os.urandom(KEY_SIZE)
+    
+    try:
+        os.makedirs(os.path.dirname(key_path) or ".", exist_ok=True)
+        
+        # Tente de chiffrer avec DPAPI
+        encrypted = _protect_with_dpapi(key)
+        if encrypted is not None:
+            with open(key_path, "wb") as f:
+                f.write(DPAPI_MAGIC + encrypted)
+            logger.info("✅ Clé maître chiffrée avec DPAPI")
+        else:
+            # Fallback : clé en clair
+            with open(key_path, "wb") as f:
+                f.write(key)
+            logger.info("ℹ️ Clé maître stockée en clair (DPAPI indisponible)")
+        
+        _restrict_permissions(key_path)
+    
+    except IOError as e:
+        logger.error(f"❌ Impossible d'écrire la clé maître : {e}")
+    
+    return key
 
 # ============================================================================
 # CHIFFREMENT AES-GCM

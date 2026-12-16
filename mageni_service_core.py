@@ -50,7 +50,31 @@ class ServiceCore:
         action = command.get("action", "")
         params = command.get("params", {})
 
-        logger.info(f"Commande reçue : {action}")
+        # === VALIDATION STRICTE ===
+        VALID_ACTIONS = {
+            "SCAN_FILE", "SCAN_DIRECTORY", "QUARANTINE",
+            "DELETE_SECURE", "GET_STATUS", "PING"
+        }
+
+        if action not in VALID_ACTIONS:
+            logger.warning(f"⛔ Action refusée : {action}")
+            return {"status": "error", "error": "Action non autorisée"}
+
+        # Valide les chemins (évite les répertoires système)
+        filepath = params.get("filepath", "")
+        if filepath:
+            forbidden = [
+                "c:\\windows\\system32",
+                "c:\\windows\\syswow64",
+                "c:\\windows\\winsxs",
+            ]
+            filepath_lower = filepath.lower()
+            for forbidden_path in forbidden:
+                if filepath_lower.startswith(forbidden_path):
+                    logger.warning(f"⛔ Chemin interdit : {filepath}")
+                    return {"status": "error", "error": "Chemin non autorisé"}
+
+        logger.info(f"📨 Commande reçue : {action}")
 
         try:
 

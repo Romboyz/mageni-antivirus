@@ -59,3 +59,8 @@ prepare_ember_data.py
 diagnostic_ember.py
 inspect_dat.py
 check_features.py
+# Clés et secrets (NE JAMAIS POUSSER)
+data/.master.key
+data/.master.key.backup
+data/.master.key.*
+*.key
