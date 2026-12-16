@@ -320,6 +320,33 @@ class ServiceCore:
                 "[SYSMON] Erreur sauvegarde alerte"
             )
 
+    def _on_sysmon_correlated_alert(self, alert: dict):
+        """Appelé quand une alerte corrélée est détectée."""
+        try:
+            rules_str = ", ".join(
+                r["description"] for r in alert["rules"][:3]
+            )
+            if len(alert["rules"]) > 3:
+                rules_str += f" (+{len(alert['rules']) - 3} autres)"
+
+            self.db.add_alert(
+                alert_type="SYSMON_CORRELATED",
+                severity="CRITICAL",
+                source="sysmon",
+                target=alert["process_name"],
+                pid=alert["process_id"],
+                description=(
+                    f"Chaîne d'attaque (score {alert['total_score']}) : "
+                    f"{rules_str}"
+                )
+            )
+            logger.critical(
+                f"[SYSMON] Alerte corrélée enregistrée : "
+                f"{alert['process_name']} (score {alert['total_score']})"
+            )
+        except Exception:
+            logger.exception("[SYSMON] Erreur sauvegarde alerte corrélée")
+
     # ========================================================
     # DÉMARRAGE SYSMON
     # ========================================================
@@ -355,7 +382,8 @@ class ServiceCore:
                 return True
 
             self.sysmon_monitor = SysmonMonitor(
-                on_alert=self._on_sysmon_alert
+                on_alert=self._on_sysmon_alert,
+                on_correlated_alert=self._on_sysmon_correlated_alert
             )
 
             result = self.sysmon_monitor.start()

@@ -4,7 +4,10 @@ Surveillance des événements Sysmon pour MageniAntivirus.
 Utilise EvtSubscribe pour recevoir les nouveaux événements
 du journal Microsoft-Windows-Sysmon/Operational.
 """
-
+import os
+import time
+from collections import deque
+from dataclasses import dataclass, field
 import threading
 import xml.etree.ElementTree as ET
 from typing import Optional, Callable, Dict, Any, List
@@ -40,6 +43,26 @@ except ImportError as e:
 
 SYSMON_LOG = "Microsoft-Windows-Sysmon/Operational"
 
+@dataclass
+class CorrelationEvent:
+    """Un événement suspect dans la fenêtre de corrélation."""
+    timestamp: float
+    rule_id: int
+    description: str
+    severity: str
+    weight: int
+    process_id: int
+    process_name: str
+    data: dict
+
+
+@dataclass
+class CorrelationWindow:
+    """Fenêtre de corrélation pour un processus."""
+    process_key: str
+    events: deque = field(default_factory=deque)
+    total_score: int = 0
+    last_alert_time: float = 0.0
 
 # ============================================================
 # RÈGLES DE DÉTECTION
@@ -194,6 +217,55 @@ SUSPICIOUS_PATTERNS = [
     ), "HIGH", "Modification d'une clé de registre Run (persistence)"),
 ]
 
+# ============================================================
+# CORRÉLATION STRUCTURELLE (parent-enfant)
+# ============================================================
+
+# Durée de vie d'une relation parent-enfant (secondes)
+# Au-delà, on considère que le processus est terminé
+PROCESS_TREE_TTL = 300
+
+# Taille max de l'arbre (évite les fuites mémoire)
+MAX_PROCESS_TREE_SIZE = 1000
+# Fenêtre de corrélation (secondes)
+CORRELATION_WINDOW = 60
+
+# Seuils de score
+CORRELATION_THRESHOLD_CRITICAL = 80
+CORRELATION_THRESHOLD_HIGH = 50
+CORRELATION_THRESHOLD_MEDIUM = 30
+
+# Anti-spam : pas plus d'une alerte corrélée toutes les 60s par processus
+CORRELATION_ALERT_COOLDOWN = 60
+
+# Poids des règles (indexé par description de la règle)
+RULE_WEIGHTS = {
+    "PowerShell avec commande encodée": 30,
+    "PowerShell en mode caché": 20,
+    "certutil utilisé pour télécharger un fichier": 30,
+    "rundll32 avec JavaScript": 40,
+    "mshta utilisé pour exécuter du contenu distant": 30,
+    "Exécutable créé dans le dossier Temp": 20,
+    "Script PowerShell créé dans le dossier Startup": 30,
+    "svchost.exe lancé hors de System32 (usurpation)": 40,
+    "lsass.exe lancé hors de System32 (usurpation)": 40,
+    "Modification du registre pour auto-exécution (Run/RunOnce)": 30,
+    "Création d'une tâche planifiée (persistence)": 30,
+    "Fichier avec double extension (ex: .pdf.exe)": 25,
+    "svchost.exe créé hors de System32": 40,
+    "Exécutable créé dans le dossier Startup": 30,
+    "Modification d'une clé de registre Run (persistence)": 30,
+}
+
+@dataclass
+class ProcessNode:
+    """Nœud dans l'arbre des processus."""
+    pid: int
+    parent_pid: int
+    process_name: str
+    created_at: float
+    children: List[int] = field(default_factory=list)
+
 
 # ============================================================
 # SURVEILLANT SYSMON
@@ -203,10 +275,11 @@ class SysmonMonitor:
 
     def __init__(
         self,
-        on_alert: Optional[Callable[[str, str, Dict], None]] = None
+        on_alert: Optional[Callable[[str, str, Dict], None]] = None, on_correlated_alert=None
     ):
 
         self.on_alert = on_alert
+        self.on_correlated_alert = on_correlated_alert
 
         self._running = False
         self._thread = None
@@ -219,8 +292,16 @@ class SysmonMonitor:
 
         self._total_events = 0
         self._total_alerts = 0
+        self._total_correlated_alerts = 0
+
+        # === NOUVEAU : arbre des processus ===
+        self._process_tree: Dict[int, ProcessNode] = {}  # pid → ProcessNode
+        self._process_tree_lock = threading.Lock()
 
         self._lock = threading.Lock()
+
+        # === : fenêtres de corrélation ===
+        self._correlation_windows: Dict[str, CorrelationWindow] = {}
 
     # ========================================================
     # PARSING XML
@@ -287,6 +368,241 @@ class SysmonMonitor:
         return alerts
 
     # ========================================================
+    # ARBRE DES PROCESSUS
+    # ========================================================
+
+    def _register_process(self, data: Dict[str, Any]):
+        """Enregistre un processus dans l'arbre (parent-enfant)."""
+        try:
+            pid = int(data.get("ProcessId", 0))
+            parent_pid = int(data.get("ParentProcessId", 0))
+        except (ValueError, TypeError):
+            return
+
+        if pid == 0:
+            return
+
+        process_name = self._get_process_name(data)
+        now = time.time()
+
+        with self._process_tree_lock:
+            # Crée le nœud si absent
+            if pid not in self._process_tree:
+                node = ProcessNode(
+                    pid=pid,
+                    parent_pid=parent_pid,
+                    process_name=process_name,
+                    created_at=now,
+                )
+                self._process_tree[pid] = node
+
+                # Ajoute l'enfant au parent s'il existe
+                if parent_pid and parent_pid in self._process_tree:
+                    self._process_tree[parent_pid].children.append(pid)
+
+            # Limite la taille de l'arbre
+            if len(self._process_tree) > MAX_PROCESS_TREE_SIZE:
+                self._cleanup_process_tree()
+
+    def _find_root_pid(self, pid: int) -> int:
+        """
+        Remonte la chaîne des parents pour trouver la racine.
+        
+        Returns:
+            PID de la racine (ou pid si pas de parent connu)
+        """
+        with self._process_tree_lock:
+            visited = set()
+            current = pid
+            
+            while current and current in self._process_tree:
+                if current in visited:
+                    break  # Cycle (ne devrait pas arriver)
+                visited.add(current)
+                
+                node = self._process_tree[current]
+                if node.parent_pid and node.parent_pid in self._process_tree:
+                    current = node.parent_pid
+                else:
+                    break
+            
+            return current if current else pid
+
+    def _get_process_chain(self, pid: int) -> List[str]:
+        """
+        Retourne la chaîne des noms de processus (racine → pid).
+        
+        Returns:
+            Liste de noms, ex: ["powershell.exe", "reg.exe"]
+        """
+        chain = []
+        with self._process_tree_lock:
+            visited = set()
+            current = pid
+            
+            while current and current in self._process_tree:
+                if current in visited:
+                    break
+                visited.add(current)
+                
+                node = self._process_tree[current]
+                chain.insert(0, node.process_name)
+                
+                if node.parent_pid and node.parent_pid in self._process_tree:
+                    current = node.parent_pid
+                else:
+                    break
+        
+        return chain
+
+    def _cleanup_process_tree(self):
+        """Nettoie les processus trop anciens de l'arbre."""
+        now = time.time()
+        with self._process_tree_lock:
+            to_delete = [
+                pid for pid, node in self._process_tree.items()
+                if now - node.created_at > PROCESS_TREE_TTL
+            ]
+            for pid in to_delete:
+                node = self._process_tree.pop(pid, None)
+                # Retire des enfants du parent
+                if node and node.parent_pid in self._process_tree:
+                    parent = self._process_tree[node.parent_pid]
+                    if pid in parent.children:
+                        parent.children.remove(pid)
+
+    # ========================================================
+    # CORRÉLATION
+    # ========================================================
+
+    def _get_process_key(self, data: Dict[str, Any]) -> str:
+        """Retourne une clé de groupement pour le processus."""
+        pid = data.get("ProcessId", "0")
+        name = data.get("Image", "")
+        if name:
+            # Extrait le nom du fichier
+            name = os.path.basename(name).lower()
+            return f"{name}:{pid}"
+        return f"pid:{pid}"
+
+    def _get_process_name(self, data: Dict[str, Any]) -> str:
+        """Retourne le nom du processus."""
+        name = data.get("Image", "")
+        if name:
+            return os.path.basename(name)
+        return "unknown"
+
+    def _add_to_correlation(self, event_id: int, data: Dict[str, Any],
+                            description: str, severity: str) -> Optional[dict]:
+        """
+        Ajoute un événement à la fenêtre de corrélation STRUCTURELLE.
+        
+        Les événements sont regroupés par RACINE de l'arbre des processus.
+        
+        Returns:
+            Dictionnaire d'alerte corrélée si le seuil est dépassé, sinon None
+        """
+        now = time.time()
+        process_name = self._get_process_name(data)
+        process_id = int(data.get("ProcessId", 0))
+        weight = RULE_WEIGHTS.get(description, 20)
+
+        # Enregistre le processus dans l'arbre
+        self._register_process(data)
+
+        # Trouve la racine de l'arbre
+        root_pid = self._find_root_pid(process_id)
+        window_key = f"root:{root_pid}"
+
+        with self._lock:
+            # Récupère ou crée la fenêtre pour cette racine
+            window = self._correlation_windows.get(window_key)
+            if window is None:
+                window = CorrelationWindow(process_key=window_key)
+                self._correlation_windows[window_key] = window
+
+            # Ajoute l'événement
+            event = CorrelationEvent(
+                timestamp=now,
+                rule_id=event_id,
+                description=description,
+                severity=severity,
+                weight=weight,
+                process_id=process_id,
+                process_name=process_name,
+                data=data,
+            )
+            window.events.append(event)
+
+            # Nettoie les événements hors fenêtre
+            cutoff = now - CORRELATION_WINDOW
+            while window.events and window.events[0].timestamp < cutoff:
+                window.events.popleft()
+
+            # Recalcule le score
+            window.total_score = sum(e.weight for e in window.events)
+
+            # Vérifie le seuil
+            if window.total_score >= CORRELATION_THRESHOLD_CRITICAL:
+                # Anti-spam
+                if now - window.last_alert_time < CORRELATION_ALERT_COOLDOWN:
+                    return None
+
+                window.last_alert_time = now
+                self._total_correlated_alerts += 1
+
+                # Construit l'alerte corrélée
+                rules_list = [
+                    {
+                        "description": e.description,
+                        "weight": e.weight,
+                        "process_name": e.process_name,
+                        "process_id": e.process_id,
+                    }
+                    for e in window.events
+                ]
+
+                # Trouve le processus principal (racine)
+                main_process = "unknown"
+                if root_pid in self._process_tree:
+                    main_process = self._process_tree[root_pid].process_name
+
+                # Construit la chaîne d'attaque
+                process_chain = self._get_process_chain(process_id)
+
+                alert = {
+                    "process_key": window_key,
+                    "process_name": main_process,
+                    "process_id": root_pid,
+                    "total_score": window.total_score,
+                    "events_count": len(window.events),
+                    "rules": rules_list,
+                    "window_seconds": CORRELATION_WINDOW,
+                    "process_chain": process_chain,
+                }
+
+                # Reset la fenêtre
+                window.events.clear()
+                window.total_score = 0
+
+                return alert
+
+        return None
+
+    def _cleanup_old_windows(self):
+        """Nettoie les fenêtres vides ou trop anciennes."""
+        now = time.time()
+        with self._lock:
+            to_delete = []
+            for key, window in self._correlation_windows.items():
+                if not window.events:
+                    to_delete.append(key)
+                elif now - window.events[-1].timestamp > CORRELATION_WINDOW * 2:
+                    to_delete.append(key)
+            for key in to_delete:
+                del self._correlation_windows[key]
+
+    # ========================================================
     # TRAITEMENT ÉVÉNEMENT
     # ========================================================
 
@@ -330,6 +646,14 @@ class SysmonMonitor:
                     f"[SYSMON] ALERTE : {description} [{severity}]"
                 )
 
+                # === NOUVEAU : corrélation ===
+                correlated = self._add_to_correlation(
+                    event_id, event_data, description, severity
+                )
+                if correlated:
+                    self._handle_correlated_alert(correlated)
+
+                # Callback alerte individuelle
                 if self.on_alert:
 
                     try:
@@ -352,6 +676,38 @@ class SysmonMonitor:
                 "[SYSMON] Erreur traitement événement"
             )
 
+    def _handle_correlated_alert(self, alert: dict):
+        """Traite une alerte corrélée."""
+        rules_str = " + ".join(
+            f"{r['description']} (+{r['weight']})"
+            for r in alert["rules"][:5]
+        )
+        processes = set(
+            f"{r['process_name']} (PID {r['process_id']})"
+            for r in alert["rules"]
+        )
+        processes_str = ", ".join(list(processes)[:5])
+        
+        chain = alert.get("process_chain", [])
+        chain_str = " → ".join(chain) if chain else "N/A"
+
+        message = (
+            f"Chaîne d'attaque détectée : score {alert['total_score']} "
+            f"en {alert['window_seconds']}s\n"
+            f"Racine : {alert['process_name']} (PID {alert['process_id']})\n"
+            f"Chaîne : {chain_str}\n"
+            f"Processus impliqués : {processes_str}\n"
+            f"Règles : {rules_str}"
+        )
+
+        logger.critical(f"[SYSMON] 🚨 ALERTE CORRÉLÉE : {message}")
+
+        if self.on_correlated_alert:
+            try:
+                self.on_correlated_alert(alert)
+            except Exception:
+                logger.exception("[SYSMON] Erreur callback alerte corrélée")
+                
     # ========================================================
     # CALLBACK EVT SUBSCRIBE
     # ========================================================
@@ -421,8 +777,13 @@ class SysmonMonitor:
             # Le thread reste actif jusqu'à la demande d'arrêt.
 
             while not self._stop_event.wait(1):
+                # Nettoyage périodique des fenêtres
+                try:
+                    self._cleanup_old_windows()
+                    self._cleanup_process_tree()
+                except Exception:
 
-                pass
+                    pass
 
         except Exception as e:
 
@@ -584,7 +945,9 @@ class SysmonMonitor:
             return {
                 "is_running": self.is_running(),
                 "total_events": self._total_events,
-                "total_alerts": self._total_alerts
+                "total_alerts": self._total_alerts,
+                "total_correlated_alerts": self._total_correlated_alerts,
+                "active_windows": len(self._correlation_windows),
             }
 
 
