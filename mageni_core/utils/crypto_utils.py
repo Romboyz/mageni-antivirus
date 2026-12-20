@@ -66,23 +66,31 @@ def _get_key_path(data_dir: str) -> str:
 DPAPI_MAGIC = b"DPAPI1"
 
 
+# Flag DPAPI : LOCAL_MACHINE = chiffrement lié à la machine (pas au compte)
+CRYPTPROTECT_UI_FORBIDDEN = 0x01
+CRYPTPROTECT_LOCAL_MACHINE = 0x04
+
+
 def _protect_with_dpapi(data: bytes) -> Optional[bytes]:
     """
-    Chiffre des données avec Windows DPAPI (compte utilisateur courant).
+    Chiffre des données avec Windows DPAPI (machine locale).
+    
+    Utilise CRYPTPROTECT_LOCAL_MACHINE pour que le service (SYSTEM)
+    et la GUI (utilisateur) puissent partager la même clé maître.
     
     Returns:
         Blob chiffré ou None si DPAPI indisponible
     """
     try:
         import win32crypt
-        # CRYPTPROTECT_UI_FORBIDDEN = pas de prompt UI
+        flags = CRYPTPROTECT_UI_FORBIDDEN | CRYPTPROTECT_LOCAL_MACHINE
         encrypted = win32crypt.CryptProtectData(
             data,
             "MageniMasterKey",
             None,
             None,
             None,
-            0x01  # CRYPTPROTECT_UI_FORBIDDEN
+            flags
         )
         return encrypted
     except ImportError:
@@ -95,19 +103,20 @@ def _protect_with_dpapi(data: bytes) -> Optional[bytes]:
 
 def _unprotect_with_dpapi(blob: bytes) -> Optional[bytes]:
     """
-    Déchiffre des données avec Windows DPAPI.
+    Déchiffre des données avec Windows DPAPI (machine locale).
     
     Returns:
         Données en clair ou None si échec
     """
     try:
         import win32crypt
+        flags = CRYPTPROTECT_UI_FORBIDDEN | CRYPTPROTECT_LOCAL_MACHINE
         _, decrypted = win32crypt.CryptUnprotectData(
             blob,
             None,
             None,
             None,
-            0x01  # CRYPTPROTECT_UI_FORBIDDEN
+            flags
         )
         return decrypted
     except ImportError:

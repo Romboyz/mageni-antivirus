@@ -20,6 +20,7 @@ from mageni_core.protection.quarantine import QuarantineManager
 from mageni_core.protection.remover import SecureRemover
 from mageni_core.management.database import Database
 from mageni_core.monitoring.sysmon_monitor import SysmonMonitor
+from mageni_core.protection.auto_actions import AutoActions
 
 logger = get_logger()
 
@@ -288,19 +289,25 @@ class ServiceCore:
     # ========================================================
 
     def _on_sysmon_alert(self, severity, description, data):
-
+        """
+        Appelé quand Sysmon détecte un événement suspect.
+        
+        Enregistre l'alerte dans la DB ET déclenche l'auto-quarantaine
+        si la sévérité est HIGH ou CRITICAL.
+        """
         try:
-
+            # Extrait le PID et la cible
             try:
                 pid = int(data.get("ProcessId", 0))
             except (ValueError, TypeError):
                 pid = 0
 
-            target = data.get(
-                "Image",
-                data.get("TargetFilename", "")
-            )
+            # Pour l'auto-quarantaine, on veut le FICHIER créé (TargetFilename),
+            # pas le processus (Image)
+            filepath_for_quarantine = data.get("TargetFilename", "")
+            target = data.get("Image", filepath_for_quarantine)
 
+            # 1. Enregistre l'alerte dans la DB
             self.db.add_alert(
                 alert_type="SYSMON_DETECTION",
                 severity=severity,
@@ -314,11 +321,62 @@ class ServiceCore:
                 f"[SYSMON] Alerte enregistrée : {description} [{severity}]"
             )
 
-        except Exception:
+            # 2. Auto-quarantaine si HIGH ou CRITICAL et fichier cible identifiable
+            if severity in ("HIGH", "CRITICAL") and filepath_for_quarantine:
+                self._try_auto_quarantine(filepath_for_quarantine, severity, description)
 
-            logger.exception(
-                "[SYSMON] Erreur sauvegarde alerte"
+        except Exception:
+            logger.exception("[SYSMON] Erreur sauvegarde alerte")
+
+
+    def _try_auto_quarantine(self, filepath: str, severity: str, description: str):
+        """
+        Tente une auto-quarantaine depuis le service Sysmon.
+        
+        Args:
+            filepath: Chemin du fichier à mettre en quarantaine
+            severity: HIGH ou CRITICAL
+            description: Description de l'alerte
+        """
+        import os
+
+        # Vérifie que le fichier existe et est un vrai fichier (pas un dossier)
+        if not os.path.isfile(filepath):
+            logger.debug(f"[SYSMON] Auto-quarantaine ignorée : fichier introuvable {filepath}")
+            return
+
+        try:
+            actions = AutoActions()
+
+            # Vérifie la politique (whitelist, mode, etc.)
+            if not actions.should_auto_quarantine(severity, filepath):
+                logger.info(
+                    f"[SYSMON] Auto-quarantaine ignorée par politique : {filepath}"
+                )
+                return
+
+            logger.warning(f"[SYSMON] 🚨 Auto-quarantaine déclenchée : {filepath}")
+
+            # Vérifie les permissions avant
+            logger.info(f"[SYSMON] Permissions lecture: {os.access(filepath, os.R_OK)}, écriture: {os.access(filepath, os.W_OK)}")
+
+            ok, result = actions.auto_quarantine(
+                filepath=filepath,
+                threat_level=severity,
+                threat_name="Sysmon.Detection",
+                description=description
             )
+
+            logger.info(f"[SYSMON] Résultat auto_quarantine : ok={ok}, result={result}")
+            
+
+            if ok:
+                logger.info(f"[SYSMON] ✅ Auto-quarantaine réussie : {result[:8]}...")
+            else:
+                logger.warning(f"[SYSMON] ⚠️ Auto-quarantaine échouée : {result}")
+
+        except Exception:
+            logger.exception("[SYSMON] Erreur auto-quarantaine")
 
     def _on_sysmon_correlated_alert(self, alert: dict):
         """Appelé quand une alerte corrélée est détectée."""
